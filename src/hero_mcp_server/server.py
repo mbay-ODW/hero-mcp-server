@@ -18,6 +18,12 @@ logging.basicConfig(
 )
 
 from .client import file_upload_rest, graphql_query  # noqa: E402
+from .fetch import (  # noqa: E402
+    FALLBACK_FILENAME,
+    fetch_url,
+    guess_content_type,
+    sanitize_filename,
+)
 
 # ---------------------------------------------------------------------------
 # Tool-Definitionen
@@ -207,7 +213,13 @@ async def list_tools() -> list[types.Tool]:
             description=(
                 "Lädt eine Datei in die Dokumentenablage eines HERO-Projekts hoch. "
                 "Dies ist EIN einziger Tool-Aufruf – nicht hero_graphql separat verwenden! "
-                "Der Server erledigt intern automatisch beide HERO-API-Schritte: "
+                "BEVORZUGT `source_url` übergeben: einen kurzlebigen Download-Link "
+                "(z. B. vom File-Relay, den andere MCPs wie Mail, Nextcloud oder Paperless "
+                "liefern). Der Server holt die Datei selbst – der Inhalt muss dann NICHT "
+                "als base64 durch den Chat. `data_base64` nur verwenden, wenn kein Link "
+                "verfügbar ist. Genau eines von beiden angeben. Bei `source_url` können "
+                "`filename` und `content_type` entfallen (werden aus der Antwort ermittelt). "
+                "Intern zwei HERO-API-Schritte: "
                 "(1) REST-Upload an /app/v8/FileUploads/upload (x-auth-token Header), "
                 "(2) GraphQL-Mutation upload_document mit der zurückgelieferten UUID. "
                 "Verwende dieses Tool für JEDE Datei (PDF, Bild, etc.) die einem Projekt "
@@ -223,20 +235,36 @@ async def list_tools() -> list[types.Tool]:
                             "Bekommt man via hero_get_projects."
                         ),
                     },
-                    "filename": {
+                    "source_url": {
                         "type": "string",
-                        "description": "Dateiname inklusive Erweiterung, z.B. 'angebot.pdf'",
-                    },
-                    "content_type": {
-                        "type": "string",
-                        "description": "MIME-Typ der Datei, z.B. 'application/pdf' oder 'image/jpeg'",
+                        "description": (
+                            "Bevorzugt: Download-URL der Datei (https, z. B. ein "
+                            "File-Relay-Link https://relay.bay-ram.de/f/…). Der Server "
+                            "lädt die Datei selbst herunter. Nicht zusammen mit "
+                            "data_base64 verwenden."
+                        ),
                     },
                     "data_base64": {
                         "type": "string",
                         "description": (
-                            "Vollständiger Dateiinhalt als base64-kodierter String. "
-                            "Bei Datei-Anhängen aus einem Chat-Kontext: den base64-Inhalt "
-                            "der Originaldatei direkt durchreichen."
+                            "Nur falls kein Link verfügbar ist: vollständiger "
+                            "Dateiinhalt als base64-kodierter String. Nicht zusammen "
+                            "mit source_url verwenden."
+                        ),
+                    },
+                    "filename": {
+                        "type": "string",
+                        "description": (
+                            "Dateiname inklusive Erweiterung, z.B. 'angebot.pdf'. "
+                            "Pflicht bei data_base64; bei source_url optional "
+                            "(sonst aus Content-Disposition bzw. URL-Pfad)."
+                        ),
+                    },
+                    "content_type": {
+                        "type": "string",
+                        "description": (
+                            "MIME-Typ, z.B. 'application/pdf' oder 'image/jpeg'. "
+                            "Optional: sonst aus der URL-Antwort bzw. der Dateiendung."
                         ),
                     },
                     "document_type_id": {
@@ -247,7 +275,7 @@ async def list_tools() -> list[types.Tool]:
                         ),
                     },
                 },
-                "required": ["project_id", "filename", "content_type", "data_base64"],
+                "required": ["project_id"],
             },
         ),
         types.Tool(
@@ -647,18 +675,43 @@ async def _get_logbook(args: dict[str, Any]) -> dict[str, Any]:
 async def _upload_document(args: dict[str, Any]) -> dict[str, Any]:
     """Two-step upload to HERO:
 
-    1. POST file as multipart/form-data to /api/external/v1/file-uploads
-       → returns {uuid, id}
+    1. POST file as multipart/form-data to /app/v8/FileUploads/upload
+       (x-auth-token) → returns {data: {uuid}}
     2. GraphQL mutation upload_document with file_upload_uuid + project_match_id
+
+    Die Datei kommt entweder als ``data_base64`` oder wird über ``source_url``
+    abgeholt (File-Relay-Vertrag, siehe fetch.py).
     """
     import base64
 
-    file_data = base64.b64decode(args["data_base64"])
+    source_url = (args.get("source_url") or "").strip()
+    data_base64 = args.get("data_base64") or ""
+    if bool(source_url) == bool(data_base64):
+        raise ValueError(
+            "Genau eines von 'source_url' (bevorzugt) oder 'data_base64' angeben."
+        )
+
+    filename = sanitize_filename(args.get("filename"))
+    content_type = (args.get("content_type") or "").strip() or None
+    if source_url:
+        fetched = await fetch_url(source_url)
+        file_data = fetched.data
+        filename = filename or fetched.filename
+        content_type = content_type or fetched.content_type
+        if content_type == "application/octet-stream":
+            content_type = None
+    else:
+        file_data = base64.b64decode(data_base64)
+    if not filename:
+        if not source_url:
+            raise ValueError("'filename' ist bei data_base64 Pflicht.")
+        filename = FALLBACK_FILENAME
+    content_type = content_type or guess_content_type(filename)
 
     # Step 1: REST file upload
     upload_resp = await file_upload_rest(
-        filename=args["filename"],
-        content_type=args["content_type"],
+        filename=filename,
+        content_type=content_type,
         file_data=file_data,
     )
     # HERO antwortet {"status": "success", "data": {"uuid": ...}} – die uuid
@@ -740,7 +793,9 @@ server = Server(
         "Wichtige Hinweise zur Tool-Auswahl:\n"
         "- Datei-Uploads an Projekte: IMMER `hero_upload_document` verwenden – das ist ein "
         "einziger Aufruf, der intern den zweistufigen REST+GraphQL-Flow abwickelt. "
-        "NICHT `hero_graphql` benutzen um den Upload manuell nachzubauen.\n"
+        "NICHT `hero_graphql` benutzen um den Upload manuell nachzubauen. "
+        "Dateien bevorzugt als `source_url` (Download-Link, z. B. vom File-Relay) übergeben "
+        "statt als `data_base64` – dann läuft der Inhalt nicht durch den Chat.\n"
         "- Projekte anlegen: `hero_create_project` (ruft die create_project_match-Mutation auf, "
         "benötigt customer_id + measure_id).\n"
         "- Kontakte anlegen: `hero_create_contact`.\n"

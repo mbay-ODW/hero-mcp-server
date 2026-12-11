@@ -13,6 +13,7 @@ MCP-Server (Model Context Protocol) für die [HERO Handwerkersoftware](https://h
 | `hero_get_calendar_events` | Kalendertermine abrufen |
 | `hero_create_contact` | Neuen Kontakt erstellen |
 | `hero_add_logbook_entry` | Protokolleintrag zu Projekt hinzufügen |
+| `hero_upload_document` | Datei an ein Projekt hängen – bevorzugt per `source_url` (File-Relay-Link), alternativ `data_base64` |
 | `hero_graphql` | Direkte GraphQL-Abfrage (Experten-Tool) |
 
 ## API-Key beantragen
@@ -202,6 +203,8 @@ services:
     restart: unless-stopped
     environment:
       - HERO_API_KEY=dein_hero_api_key
+      - RELAY_INTERN_URL=http://file-relay:8000   # File-Relay im selben Docker-Netz
+      - RELAY_PUBLIC_HOST=relay.bay-ram.de        # Links auf diesen Host intern holen
       - MCP_TRANSPORT=sse
       - MCP_API_KEY=optionaler_fallback_token       # nur für Claude Desktop im SSE-Modus
       - PORT=8000
@@ -256,6 +259,40 @@ Claude.ai führt den OAuth-Flow automatisch durch – Authelia zeigt eine Login-
 
 ---
 
+## Datei-Upload per Link (File-Relay)
+
+`hero_upload_document` nimmt statt `data_base64` bevorzugt eine `source_url` –
+z. B. einen kurzlebigen Link des zentralen File-Relays, den andere MCPs (Mail,
+Nextcloud, Paperless …) liefern. So läuft der Dateiinhalt nicht als Base64 durch
+den Chat. Genau eines von `source_url` und `data_base64` ist Pflicht;
+`filename` und `content_type` sind bei `source_url` optional.
+
+| Variable | Standard | Zweck |
+|---|---|---|
+| `RELAY_INTERN_URL` | `http://file-relay:8000` | Relay im Docker-Netz |
+| `RELAY_PUBLIC_HOST` | `relay.bay-ram.de` | URLs auf diesen Host werden intern über `RELAY_INTERN_URL` geholt (gleicher Pfad + Query), nicht über Cloudflare |
+| `HERO_UPLOAD_MAX_MB` | `50` | Größenlimit, wird beim Streamen geprüft |
+
+Regeln beim Abholen:
+
+- nur `https://`; Ausnahme ist der Relay-Host (dann http im Docker-Netz)
+- andere Hosts werden per DNS aufgelöst; private, Loopback-, Link-Local- und
+  reservierte Adressen werden abgelehnt (SSRF-Schutz), Weiterleitungen (max. 3)
+  werden je Schritt neu geprüft
+- Dateiname aus `Content-Disposition` (`filename*` zuerst), sonst letztes
+  Pfadsegment; `content_type` aus dem `Content-Type`-Header, sonst aus der Endung
+
+Dieser MCP ist nur Ziel, nicht Quelle – `RELAY_INTERN_TOKEN` wird nicht gebraucht.
+
+## Tests
+
+```bash
+python3 -m venv .venv && .venv/bin/pip install -e '.[dev]'
+.venv/bin/python -m pytest -q
+```
+
+---
+
 ## Sicherheit
 
 | Maßnahme | Details |
@@ -286,7 +323,9 @@ hero-mcp-server/
 │   └── hero_mcp_server/
 │       ├── __init__.py
 │       ├── server.py        # MCP-Server, Tools, SSE-Transport & OIDC-Auth
-│       └── client.py        # HERO API Client (REST Lead API + GraphQL)
+│       ├── client.py        # HERO API Client (REST Lead API + GraphQL)
+│       └── fetch.py         # Datei per URL abholen (File-Relay, SSRF-Schutz)
+├── tests/                   # pytest
 ├── examples/
 │   ├── traefik-hero-mcp-oauth.yml   # Traefik file-based routing rules
 │   └── authelia-oidc-client.yml     # Authelia OIDC-Client Konfiguration

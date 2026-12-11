@@ -9,6 +9,11 @@ services:
       - PORT=8000
       # Hero API
       - HERO_API_KEY=${HERO_API_KEY}
+      # File-Relay: Links auf RELAY_PUBLIC_HOST werden intern über RELAY_INTERN_URL
+      # geholt (Relay muss im selben Docker-Netz hängen)
+      - RELAY_INTERN_URL=${RELAY_INTERN_URL:-http://file-relay:8000}
+      - RELAY_PUBLIC_HOST=${RELAY_PUBLIC_HOST:-relay.bay-ram.de}
+      - HERO_UPLOAD_MAX_MB=${HERO_UPLOAD_MAX_MB:-50}
       # Auth
       - MCP_API_KEY=${MCP_API_KEY}
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.${DOMAIN}/api/oidc/introspection}

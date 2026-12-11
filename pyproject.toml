@@ -19,8 +19,16 @@ dependencies = [
     "uvicorn>=0.30.0",
 ]
 
+[project.optional-dependencies]
+dev = [
+    "pytest>=8",
+]
+
 [project.scripts]
 hero-mcp-server = "hero_mcp_server.server:main"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/hero_mcp_server"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
