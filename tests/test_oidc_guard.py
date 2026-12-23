@@ -144,6 +144,16 @@ def test_http_gate(monkeypatch, seen, path):
     assert all(d.get("token_type_hint") == "access_token" for d in seen)
 
 
+def test_messages_gate(monkeypatch, seen):
+    app = _build_app(monkeypatch, MCP_API_KEY="static-key-for-tests", **OIDC)
+    with TestClient(app) as client:
+        assert client.post("/messages/", json=INIT, headers=HEADERS).status_code == 401
+        assert _call(client, "tok-foreign", "/messages/").status_code == 401
+        # past the gate: the transport itself rejects the missing session_id
+        assert _call(client, "tok-own", "/messages/").status_code == 400
+        assert _call(client, "static-key-for-tests", "/messages/").status_code == 400
+
+
 def test_empty_key_falls_through_to_oidc(monkeypatch, seen):
     app = _build_app(monkeypatch, MCP_API_KEY="", **OIDC)
     with TestClient(app) as client:

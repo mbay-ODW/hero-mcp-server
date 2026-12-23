@@ -1001,6 +1001,17 @@ def _run_sse() -> None:
 
     from mcp.server.streamable_http_manager import StreamableHTTPSessionManager
 
+    async def handle_messages(scope, receive, send):
+        """The /messages/ endpoint carries the client's JSON-RPC calls for an SSE
+        session, so it needs the same check as every other route -- mounting
+        SseServerTransport.handle_post_message directly bypasses _is_authorized."""
+        req = Request(scope, receive=receive)
+        ok, reason = await _is_authorized(req)
+        if not ok:
+            await _unauthorized(reason)(scope, receive, send)
+            return
+        await sse.handle_post_message(scope, receive, send)
+
     class _AlreadySent(Response):
         """No-op response. Used when the underlying handler has already
         streamed a complete HTTP response via the raw ASGI `send` callable
@@ -1056,7 +1067,7 @@ def _run_sse() -> None:
             Route("/mcp", endpoint=handle_streamable_http, methods=["POST"]),
             # Classic SSE (Claude Desktop / older clients).
             Route("/sse", endpoint=handle_sse, methods=["GET"]),
-            Mount("/messages/", app=sse.handle_post_message),
+            Mount("/messages/", app=handle_messages),
         ],
         lifespan=lifespan,
     )
