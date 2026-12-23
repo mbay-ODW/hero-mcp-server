@@ -15,7 +15,7 @@ services:
       - RELAY_PUBLIC_HOST=${RELAY_PUBLIC_HOST:-relay.bay-ram.de}
       - HERO_UPLOAD_MAX_MB=${HERO_UPLOAD_MAX_MB:-50}
       # Auth
-      - MCP_API_KEY=${MCP_API_KEY}
+      - MCP_API_KEY=${MCP_API_KEY:?MCP_API_KEY is not set}
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.${DOMAIN}/api/oidc/introspection}
       - OIDC_CLIENT_ID=hero-mcp
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
