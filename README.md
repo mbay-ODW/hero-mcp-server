@@ -211,6 +211,7 @@ services:
       - OIDC_INTROSPECTION_URL=http://authelia:9091/api/oidc/introspection
       - OIDC_CLIENT_ID=claude-mcp
       - OIDC_CLIENT_SECRET=dein_secret_klartext     # Klartext (nicht der bcrypt-Hash!)
+      # - OIDC_ALLOWED_CLIENT_IDS=                  # optional, siehe unten
     expose:
       - "8000"
     labels:
@@ -243,6 +244,11 @@ networks:
 > **Wichtig:** `OIDC_CLIENT_SECRET` = **Klartext** des Secrets. Den bcrypt-Hash braucht nur Authelia.
 
 > **Kein `middlewares-authelia@file`!** Authelias ForwardAuth-Middleware ist für Browser-Sessions (Cookies). Claude.ai sendet Bearer-JWTs – diese werden direkt im Server via Token Introspection validiert.
+
+> **Token-Bindung:** Ein Token gilt nur, wenn die Introspection es als aktiv meldet **und** es für den eigenen
+> Client (`OIDC_CLIENT_ID`) ausgestellt wurde. Tokens anderer Clients desselben Ausstellers und Refresh-Tokens
+> werden mit 401 abgelehnt. Nutzt claude.ai eine andere Client-ID als `OIDC_CLIENT_ID`, muss diese in
+> `OIDC_ALLOWED_CLIENT_IDS` (kommagetrennt, ersetzt den Standard) stehen.
 
 ### Schritt 4: claude.ai Connector einrichten
 

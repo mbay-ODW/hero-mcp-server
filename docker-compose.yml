@@ -19,6 +19,8 @@ services:
       - OIDC_INTROSPECTION_URL=${OIDC_INTROSPECTION_URL:-https://authelia.${DOMAIN}/api/oidc/introspection}
       - OIDC_CLIENT_ID=hero-mcp
       - OIDC_CLIENT_SECRET=${OIDC_CLIENT_SECRET}
+      # Leer = nur Tokens des eigenen OIDC_CLIENT_ID
+      - OIDC_ALLOWED_CLIENT_IDS=${OIDC_ALLOWED_CLIENT_IDS:-}
     expose:
       - "8000"
     labels:

@@ -24,6 +24,11 @@ from .fetch import (  # noqa: E402
     guess_content_type,
     sanitize_filename,
 )
+from .oidc_guard import (  # noqa: E402
+    allowed_client_ids,
+    check_introspection,
+    looks_like_non_access_token,
+)
 
 # ---------------------------------------------------------------------------
 # Tool-Definitionen
@@ -838,6 +843,12 @@ def _run_sse() -> None:
     oidc_introspection_url = os.getenv("OIDC_INTROSPECTION_URL", "")
     oidc_client_id = os.getenv("OIDC_CLIENT_ID", "")
     oidc_client_secret = os.getenv("OIDC_CLIENT_SECRET", "")
+    # Tokens are only accepted when they were issued to one of these clients.
+    # Default: this server's own client. Without this check every active token
+    # of the issuer, whichever client it belongs to, would be let in.
+    oidc_allowed_clients = allowed_client_ids(
+        oidc_client_id, os.getenv("OIDC_ALLOWED_CLIENT_IDS", "")
+    )
 
     auth_configured = bool(mcp_api_key) or all(
         (oidc_introspection_url, oidc_client_id, oidc_client_secret)
@@ -868,11 +879,6 @@ def _run_sse() -> None:
             return True, None
 
         auth = request.headers.get("Authorization", "")
-        logging.debug(
-            "Authorization-Header: %s",
-            auth[:30] + "…" if len(auth) > 30 else auth or "(leer)",
-        )
-
         if not auth:
             logging.warning(
                 "Auth ABGELEHNT (no_header) für %s %s", request.method, request.url.path
@@ -895,6 +901,9 @@ def _run_sse() -> None:
         # 2. JWT via Authelia OIDC Token Introspection (Claude.ai)
         if oidc_introspection_url and oidc_client_id and oidc_client_secret:
             jwt_token = auth[7:]
+            if looks_like_non_access_token(jwt_token):
+                logging.warning("[auth] DENY: not an access token")
+                return False, "invalid_token"
             logging.info(
                 "JWT erhalten, starte Introspection gegen %s", oidc_introspection_url
             )
@@ -902,18 +911,19 @@ def _run_sse() -> None:
                 async with _httpx.AsyncClient() as http:
                     resp = await http.post(
                         oidc_introspection_url,
-                        data={"token": jwt_token},
+                        data={"token": jwt_token, "token_type_hint": "access_token"},
                         auth=(oidc_client_id, oidc_client_secret),
                         timeout=5.0,
                     )
-                    data = resp.json()
-                    active = data.get("active", False)
-                    logging.info(
-                        "Introspection: HTTP %s, active=%s", resp.status_code, active
-                    )
-                    logging.debug("Introspection Response: %s", data)
-                    if active:
+                    if resp.status_code != 200:
+                        logging.warning(
+                            "[auth] DENY: introspection HTTP %s", resp.status_code
+                        )
+                        return False, "invalid_token"
+                    ok, why = check_introspection(resp.json(), oidc_allowed_clients)
+                    if ok:
                         return True, None
+                    logging.warning("[auth] DENY: %s", why)
                     return False, "invalid_token"
             except Exception as e:
                 logging.error("Introspection fehlgeschlagen: %s", e)
